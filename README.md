@@ -91,4 +91,6 @@ The program is `target/release/ufk` (`ufk.exe` on Windows).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.
+The `ufk` source code is under the MIT license, see [LICENSE](LICENSE). The ready-made programs in [Releases](https://github.com/idrmn/unity-font-kit/releases) are under GPL-3.0, because they include dotnetdll (its code and license are in [vendor/dotnetdll](vendor/dotnetdll)).
+
+Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.

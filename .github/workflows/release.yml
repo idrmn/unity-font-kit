@@ -44,14 +44,18 @@ jobs:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - name: Add the GPL text
+        shell: bash
+        run: cp vendor/dotnetdll/LICENSE LICENSE-GPL-3.0
+
       - name: Pack for Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path target/${{ matrix.target }}/release/ufk.exe, LICENSE -DestinationPath ${{ matrix.archive }}
+        run: Compress-Archive -Path target/${{ matrix.target }}/release/ufk.exe, LICENSE, LICENSE-GPL-3.0 -DestinationPath ${{ matrix.archive }}
 
       - name: Pack for Linux
         if: runner.os == 'Linux'
-        run: tar -czf ${{ matrix.archive }} -C target/${{ matrix.target }}/release ufk -C "$GITHUB_WORKSPACE" LICENSE
+        run: tar -czf ${{ matrix.archive }} -C target/${{ matrix.target }}/release ufk -C "$GITHUB_WORKSPACE" LICENSE LICENSE-GPL-3.0
 
       - uses: actions/upload-artifact@v4
         with:
