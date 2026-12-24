@@ -32,6 +32,9 @@ icons! {
     STOP = "square",
     ADD_FONT = "file-plus",
     TRASH = "trash",
+    CHANGES = "list",
+    OPEN_FOLDER = "folder-open",
+    CLOSE = "x",
 }
 
 const SIZE: f32 = 16.;

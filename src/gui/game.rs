@@ -6,13 +6,14 @@ use freya::prelude::{
     Alignment, AttachedPosition, Button, ChildrenExt, Color, ContainerExt, ContainerSizeExt,
     ContainerWithContentExt, Content, Element, Event, EventHandlersExt, FontWeight, Input,
     IntoElement, Layer, LayerExt, MenuItem, Overflow, PressEventData, ProgressBar, Rect,
-    ScrollView, Select, Size, StyleExt, TextStyleExt, Tooltip, TooltipContainer, WritableUtils,
-    rect,
+    ScrollView, Select, Size, StyleExt, TextOverflow, TextStyleExt, Tooltip, TooltipContainer,
+    WritableUtils, label, rect,
 };
 
 use super::app::BLOCKER_LAYER;
 use super::icons;
 use super::sort::{self, Group, Sort, SortKey};
+use super::specimen::{self, FaceKey};
 use super::theme::{
     self, ACCENT, CAPTION, ERROR, ERROR_TINT, OK, PANEL_RADIUS, SECONDARY, Side, TERTIARY, WARN,
     WINDOW,
@@ -175,10 +176,53 @@ pub fn visible_entries(game: &GameView) -> Vec<Entry> {
 }
 
 fn table_tools(ui: Ui) -> Rect {
-    rect().child(
-        Input::new(ui.search)
-            .placeholder("Search fonts or files")
-            .width(Size::px(160.)),
+    rect()
+        .width(Size::flex(1.))
+        .horizontal()
+        .cross_align(Alignment::Center)
+        .content(Content::flex())
+        .spacing(8.)
+        .child(rect().width(Size::flex(1.)).child(sample_field(ui)))
+        .child(
+            Input::new(ui.search)
+                .placeholder("Search fonts or files")
+                .width(Size::px(160.)),
+        )
+}
+
+/// The previews in the table and in the picker show this text.
+pub fn sample_field(ui: Ui) -> Input {
+    let mut sample = ui.sample;
+    let field = Input::new(ui.sample)
+        .placeholder("Type to preview")
+        .theme_colors(theme::raised_input())
+        .width(Size::fill());
+    match sample.read().is_empty() {
+        true => field,
+        false => field.trailing(
+            rect()
+                .on_press(move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    sample.set(String::new());
+                })
+                .child(icons::draw(icons::CLOSE, SECONDARY)),
+        ),
+    }
+}
+
+fn changes_button(ui: Ui, game: &GameView) -> Option<Button> {
+    if matches!(game.state, GameState::Updated { .. }) {
+        return None;
+    }
+    let mut dialog = ui.dialog;
+    let label = match game.changes.len() {
+        0 => return None,
+        1 => "1 changed file…".to_string(),
+        count => format!("{count} changed files…"),
+    };
+    Some(
+        theme::secondary_with(icons::CHANGES, &label)
+            .on_press(move |_| dialog.set(Dialog::ChangedFiles)),
     )
 }
 
@@ -224,11 +268,14 @@ fn fonts(ui: Ui, game: &GameView) -> Rect {
         .horizontal()
         .cross_align(Alignment::Center)
         .content(Content::flex())
-        .spacing(12.)
+        .spacing(8.)
         .padding((12., 28., 0., 28.))
-        .maybe_child(game.plan.is_some().then(|| table_tools(ui)))
-        .child(rect().width(Size::flex(1.)))
+        .child(match game.plan.is_some() {
+            true => table_tools(ui),
+            false => rect().width(Size::flex(1.)),
+        })
         .maybe_child(scan_errors(&game.scan_errors))
+        .maybe_child(changes_button(ui, game))
         .maybe_child(game.plan.is_some().then(|| clear_button(ui, game)));
     let table: Element = if game.plan.is_none() {
         let waiting = if ui.busy.read().is_some() {
@@ -388,10 +435,10 @@ impl Column {
 
     fn width(self) -> f32 {
         match self {
-            Column::Font => 3.0,
-            Column::UsedIn => 1.0,
-            Column::Status => 3.4,
-            Column::Replacement => 2.3,
+            Column::Font => 4.7,
+            Column::UsedIn => 1.2,
+            Column::Status => 2.0,
+            Column::Replacement => 1.7,
         }
     }
 }
@@ -468,10 +515,10 @@ fn row(ui: Ui, game: &GameView, entry: &Entry, columns: &[Column], show_file: bo
     let pick_key = key.clone();
     let replacement = game.replacements.get(&key);
     cells()
-        .height(Size::px(52.))
+        .height(Size::px(76.))
         .children(columns.iter().map(|column| {
             let shown: Element = match column {
-                Column::Font => font_name(game, entry, show_file),
+                Column::Font => font_cell(ui, game, entry, show_file),
                 Column::UsedIn => texts_label(entry),
                 Column::Status => status_cell(game, entry),
                 Column::Replacement => {
@@ -507,10 +554,20 @@ fn font_number(game: &GameView, entry: &Entry) -> String {
         .map_or_else(String::new, |index| (index + 1).to_string())
 }
 
+/// A line in the font the game will show, over the font's name.
 /// Under a file heading the file name would only repeat it.
-fn font_name(game: &GameView, entry: &Entry, show_file: bool) -> Element {
-    let name =
-        theme::line(entry.font.clone(), theme::BODY, theme::TEXT).font_weight(FontWeight::MEDIUM);
+fn font_cell(ui: Ui, game: &GameView, entry: &Entry, show_file: bool) -> Element {
+    let key = FontKey::of(entry);
+    let face = match game.replacements.get(&key) {
+        Some(chosen) => FaceKey::File(chosen.path.clone()),
+        None => FaceKey::Game(key),
+    };
+    let name = label()
+        .text(entry.font.clone())
+        .max_lines(1)
+        .text_overflow(TextOverflow::Ellipsis)
+        .font_size(CAPTION + 1.)
+        .font_weight(FontWeight::MEDIUM);
     let files: BTreeSet<&str> = entry
         .places
         .iter()
@@ -520,11 +577,25 @@ fn font_name(game: &GameView, entry: &Entry, show_file: bool) -> Element {
     let named = rect()
         .width(Size::flex(1.))
         .spacing(2.)
-        .child(name)
-        .maybe_child((show_file && !shown.is_empty()).then(|| {
-            TooltipContainer::new(Tooltip::new(shown.clone()))
-                .child(theme::line(shown, CAPTION, TERTIARY))
-        }));
+        .child(specimen::line(ui, &face))
+        .child(
+            rect()
+                .width(Size::fill())
+                .horizontal()
+                .cross_align(Alignment::Center)
+                .content(Content::flex())
+                .spacing(10.)
+                .child(name)
+                .maybe_child((show_file && !shown.is_empty()).then(|| {
+                    rect().width(Size::flex(1.)).child(
+                        TooltipContainer::new(Tooltip::new(shown.clone())).child(theme::line(
+                            shown,
+                            CAPTION + 1.,
+                            TERTIARY,
+                        )),
+                    )
+                })),
+        );
     rect()
         .width(Size::fill())
         .horizontal()
@@ -640,7 +711,7 @@ fn describe_lacking(lacking: &str) -> String {
         let spaced: Vec<String> = lacking.chars().map(String::from).collect();
         return format!("Lacks {}", spaced.join(" "));
     }
-    format!("Lacks {count} characters")
+    format!("Lacks {count}")
 }
 
 fn footer(ui: Ui, game: &GameView) -> Rect {

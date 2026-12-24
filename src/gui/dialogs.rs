@@ -8,6 +8,7 @@ use freya::prelude::{
 };
 
 use super::icons;
+use super::specimen::{self, FaceKey};
 use super::text_area::TextArea;
 use super::theme::{self, ACCENT_TINT, CAPTION, OK, SECONDARY, TERTIARY, WARN};
 use super::ui::{Dialog, Pick, Ui};
@@ -21,9 +22,9 @@ pub fn view(ui: Ui) -> impl IntoElement {
     let (width, title, body, buttons): (Size, String, Element, Element) = match dialog {
         Dialog::None => return Popup::new().on_close_request(move |_| close.set(Dialog::None)),
         Dialog::Picker(key) => (
-            Size::px(520.),
+            Size::px(640.),
             format!("Replace {}", key.font),
-            picker_body(ui).into(),
+            picker_body(ui, &key).into(),
             picker_buttons(ui, key).into(),
         ),
         Dialog::Folders => (
@@ -61,6 +62,12 @@ pub fn view(ui: Ui) -> impl IntoElement {
             "Mark fonts".to_string(),
             mark_body(ui).into(),
             mark_buttons(ui).into(),
+        ),
+        Dialog::ChangedFiles => (
+            Size::px(760.),
+            "Changed files".to_string(),
+            changes_body(ui).into(),
+            changes_buttons(ui).into(),
         ),
         Dialog::Letters => (
             Size::window_percent(80.),
@@ -281,15 +288,16 @@ fn find_same_file(options: &[FontOption], path: &Path) -> Option<PathBuf> {
         .map(|option| option.path.clone())
 }
 
-fn picker_body(ui: Ui) -> Rect {
+fn picker_body(ui: Ui, key: &FontKey) -> Rect {
     let loaded = ui.options.read().clone();
     let options = loaded.clone().and_then(Result::ok).unwrap_or_default();
     let picked = ui.picked.read().clone();
     let groups = [(Origin::Game, "In this game"), (Origin::Added, "Added")];
-    let mut list = rect()
-        .width(Size::fill())
-        .spacing(2.)
-        .child(original_row(ui, picked == Pick::Original));
+    let mut list = rect().width(Size::fill()).spacing(2.).child(original_row(
+        ui,
+        key,
+        picked == Pick::Original,
+    ));
     for (origin, title) in groups {
         let items: Vec<&FontOption> = options
             .iter()
@@ -318,78 +326,176 @@ fn picker_body(ui: Ui) -> Rect {
         ),
         Some(Ok(_)) => None,
     };
-    rect().width(Size::fill()).spacing(10.).child(
-        rect()
-            .width(Size::fill())
-            .height(Size::px(300.))
-            .maybe_child(hint.map(|hint| {
-                rect()
-                    .padding(10.)
-                    .child(theme::text(hint, theme::BODY, SECONDARY))
-            }))
-            .child(ScrollView::new().child(list)),
-    )
-}
-
-fn original_row(ui: Ui, chosen: bool) -> Rect {
-    let mut pick = ui.picked;
     rect()
         .width(Size::fill())
-        .padding((8., 10.))
-        .corner_radius(theme::corners())
-        .background(if chosen {
-            ACCENT_TINT
-        } else {
-            Color::TRANSPARENT
-        })
-        .horizontal()
-        .cross_align(Alignment::Center)
-        .content(Content::flex())
-        .on_press(move |_| pick.set(Pick::Original))
+        .spacing(12.)
+        .child(game::sample_field(ui))
         .child(
-            theme::text("Keep original", theme::BODY, theme::TEXT)
-                .font_weight(if chosen {
-                    FontWeight::SEMI_BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .width(Size::flex(1.)),
+            rect()
+                .width(Size::fill())
+                .height(Size::px(340.))
+                .maybe_child(hint.map(|hint| {
+                    rect()
+                        .padding(10.)
+                        .child(theme::text(hint, theme::BODY, SECONDARY))
+                }))
+                .child(ScrollView::new().child(list)),
         )
-        .child(theme::text("the game's own font", CAPTION, TERTIARY))
+}
+
+fn original_row(ui: Ui, key: &FontKey, chosen: bool) -> Rect {
+    let missing = ui
+        .view
+        .read()
+        .iter()
+        .flat_map(|game| &game.plan)
+        .flat_map(|plan| &plan.fonts)
+        .find(|entry| FontKey::of(entry) == *key)
+        .map_or_else(String::new, |entry| entry.missing.clone());
+    let face = FaceKey::Game(key.clone());
+    pick_row(ui, Pick::Original, chosen, &face, "Keep original", &missing)
 }
 
 fn option_row(ui: Ui, option: &FontOption, picked_file: Option<&Path>) -> Rect {
     let chosen = picked_file == Some(option.path.as_path());
-    let path = option.path.clone();
-    let mut pick = ui.picked;
-    let letters = if option.missing.is_empty() {
-        theme::text("all letters", CAPTION, OK)
-    } else {
-        theme::text(format!("missing {}", option.missing), CAPTION, WARN)
+    let pick = Pick::File(option.path.clone());
+    let face = FaceKey::File(option.path.clone());
+    pick_row(ui, pick, chosen, &face, &option.label, &option.missing)
+}
+
+// A longer list would push the font's name out of the row.
+const SHOWN_MISSING: usize = 12;
+
+fn pick_row(ui: Ui, pick: Pick, chosen: bool, face: &FaceKey, name: &str, missing: &str) -> Rect {
+    let mut picked = ui.picked;
+    let letters = match missing.chars().count() {
+        0 => theme::text("all letters", CAPTION, OK),
+        count if count > SHOWN_MISSING => theme::text(format!("lacks {count}"), CAPTION, WARN),
+        _ => theme::text(format!("lacks {missing}"), CAPTION, WARN),
     };
     rect()
         .width(Size::fill())
-        .padding((8., 10.))
+        .padding((6., 10., 8., 10.))
         .corner_radius(theme::corners())
         .background(if chosen {
             ACCENT_TINT
         } else {
             Color::TRANSPARENT
         })
-        .horizontal()
-        .cross_align(Alignment::Center)
-        .content(Content::flex())
-        .on_press(move |_| pick.set(Pick::File(path.clone())))
+        .on_press(move |_| picked.set(pick.clone()))
+        .child(specimen::line(ui, face))
         .child(
-            theme::text(option.label.clone(), theme::BODY, theme::TEXT)
-                .font_weight(if chosen {
-                    FontWeight::SEMI_BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .width(Size::flex(1.)),
+            rect()
+                .width(Size::fill())
+                .horizontal()
+                .cross_align(Alignment::Center)
+                .content(Content::flex())
+                .child(
+                    theme::text(name, CAPTION + 1., theme::TEXT)
+                        .font_weight(if chosen {
+                            FontWeight::SEMI_BOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .width(Size::flex(1.)),
+                )
+                .child(letters),
         )
-        .child(letters)
+}
+
+const MEGABYTE: f64 = 1024. * 1024.;
+
+/// File, fonts and size, as shares of the row.
+const CHANGE_COLUMNS: [f32; 3] = [3., 3., 1.4];
+
+fn change_row(cells: [Element; 3]) -> Rect {
+    rect()
+        .width(Size::fill())
+        .horizontal()
+        .content(Content::flex())
+        .spacing(16.)
+        .children(
+            cells
+                .into_iter()
+                .zip(CHANGE_COLUMNS)
+                .map(|(cell, share)| rect().width(Size::flex(share)).child(cell).into()),
+        )
+}
+
+fn changes_body(ui: Ui) -> Rect {
+    let Some(game) = ui.view.read().clone() else {
+        return rect();
+    };
+    let rows = game.changes.iter().map(|change| {
+        let fonts = match change.fonts.is_empty() {
+            true => theme::text("the game's list of files", theme::BODY, SECONDARY),
+            false => theme::text(change.fonts.join(", "), theme::BODY, theme::TEXT),
+        };
+        let megabytes = |size: u64| size as f64 / MEGABYTE;
+        let size = format!(
+            "{:.1} → {:.1} MB",
+            megabytes(change.original_size),
+            megabytes(change.size)
+        );
+        rect()
+            .width(Size::fill())
+            .child(theme::divider())
+            .child(
+                change_row([
+                    theme::text(change.file.clone(), theme::BODY, theme::TEXT)
+                        .font_weight(FontWeight::MEDIUM)
+                        .into(),
+                    fonts.into(),
+                    theme::text(size, theme::BODY, SECONDARY).into(),
+                ])
+                .padding((10., 0.)),
+            )
+            .into()
+    });
+    rect()
+        .width(Size::fill())
+        .spacing(10.)
+        .child(theme::text(
+            "ufk changed these files in the game folder. It keeps the originals.",
+            theme::BODY,
+            SECONDARY,
+        ))
+        .child(change_row(
+            ["File", "Fonts", "Size"].map(|title| theme::caption(title).into()),
+        ))
+        .child(
+            rect().width(Size::fill()).max_height(Size::px(320.)).child(
+                ScrollView::new()
+                    .height(Size::Inner)
+                    .max_height(Size::px(320.))
+                    .child(rect().width(Size::fill()).children(rows)),
+            ),
+        )
+}
+
+fn changes_buttons(ui: Ui) -> Rect {
+    rect()
+        .horizontal()
+        .spacing(8.)
+        .child(
+            theme::secondary_with(icons::OPEN_FOLDER, "Open folder")
+                .on_press(move |_| open_game_folder(ui)),
+        )
+        .child(close_button(ui, "Close"))
+}
+
+fn open_game_folder(ui: Ui) {
+    let Some(game) = ui.view.read().clone() else {
+        return;
+    };
+    let mut dialog = ui.dialog;
+    let opened = session::find_data_folder(&game.record)
+        .and_then(|folder| open::that_detached(folder).map_err(Into::into));
+    if let Err(failure) = opened {
+        dialog.set(Dialog::Notice(format!(
+            "Cannot open the folder: {failure:#}"
+        )));
+    }
 }
 
 fn add_font(ui: Ui) {

@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use crate::work::build;
 use crate::work::plan::{self, Entry, Kind, Plan};
 use crate::work::project::{self, Project};
 
-use super::{FontKey, GameRecord, Letters, letters};
+use super::{ChangedFile, FontKey, GameRecord, Letters, changes, letters, specimens};
 
 const PROJECTS: &str = "projects";
 const STATE_FILE: &str = "state.json";
@@ -49,6 +50,10 @@ pub struct GameView {
     /// The number each font draws in the game; empty when the game shows letters.
     pub numbers: HashMap<FontKey, usize>,
     pub letters: Letters,
+    /// The game files that hold ufk's changes now.
+    pub changes: Vec<ChangedFile>,
+    /// When the last scan saved the font previews.
+    pub previews: Option<SystemTime>,
     /// The data folder this view was read from.
     pub home: PathBuf,
 }
@@ -77,6 +82,16 @@ impl Saved {
     /// New letters need new atlases, so the applied fonts no longer count as done.
     pub(crate) fn has_letters(&self, letters: &Letters) -> bool {
         self.letters.is_empty() || self.letters == letters::join_text(letters)
+    }
+
+    /// The fonts that look different in the game now: marks go over the applied fonts.
+    pub(crate) fn changed_fonts(&self) -> HashSet<FontKey> {
+        let marked = self.numbers.iter().map(|item| FontKey {
+            kind: item.kind,
+            font: item.font.clone(),
+            family: item.family.clone(),
+        });
+        to_wanted(&self.applied).into_keys().chain(marked).collect()
     }
 }
 
@@ -189,6 +204,7 @@ pub(crate) fn open_game_in(home: &Path, record: &GameRecord) -> Result<GameView>
         false => HashMap::new(),
     };
     let letters = letters::read_letters(plan.as_ref(), &work.plan)?;
+    let changes = changes::list_changes(&work, &game.data_dir, plan.as_ref(), &saved)?;
     let view = GameView {
         record: record.clone(),
         state,
@@ -200,6 +216,8 @@ pub(crate) fn open_game_in(home: &Path, record: &GameRecord) -> Result<GameView>
         rechecks: super::has_scan_cache(&work),
         numbers,
         letters,
+        changes,
+        previews: specimens::read_stamp(&work),
         home: home.to_path_buf(),
     };
     with_statuses(view, &work, &saved)

@@ -12,27 +12,27 @@ use crate::game::folder::{self, Game, ScanDepth};
 use crate::game::scan::{self, Ref, ScanResult};
 use crate::game::typetrees::{self, Generator};
 use crate::progress::{self, Progress, Report};
-use crate::work::plan::{self, Extracted, Scanned};
+use crate::work::plan::{self, Extracted, Plan, Scanned};
 use crate::work::project::{self, Project};
 
 use super::state::{self, Saved};
-use super::{GameRecord, GameState, GameView, Letters, letters};
+use super::{GameRecord, GameState, GameView, Letters, letters, specimens};
 
 const SCAN_FILE: &str = "scan.json";
 
 #[derive(Debug, Serialize, Deserialize)]
-struct ScanCache {
-    result: ScanResult,
-    extracted: Vec<SavedFont>,
+pub(super) struct ScanCache {
+    pub result: ScanResult,
+    pub extracted: Vec<SavedFont>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 // scan.json keeps the old tuple shape, so caches from earlier versions still load.
 #[serde(from = "SavedFontWire", into = "SavedFontWire")]
-struct SavedFont {
-    file: PathBuf,
-    reference: Ref,
-    path: String,
+pub(super) struct SavedFont {
+    pub file: PathBuf,
+    pub reference: Ref,
+    pub path: String,
 }
 
 type SavedFontWire = ((PathBuf, Ref), String);
@@ -82,9 +82,11 @@ pub(crate) fn scan_in(
     progress::check(progress, "Saving the fonts")?;
     let extracted = save_game_fonts(&result, &game, &work)?;
     let cache = ScanCache { extracted, result };
+    let made = make_plan(record, &game, &work, &cache, &charset)?;
+    specimens::save(&game, &work, &made, &cache, generator.as_ref(), progress)?;
     // The cache first: a plan is always rebuilt from it, never the other way round.
     state::write_json(&work.work.join(SCAN_FILE), &cache)?;
-    write_plan(record, &game, &work, &cache, &charset)?;
+    write_plan(&work, &made)?;
     let saved = state::load_saved(&work)?;
     state::store_saved(
         &work,
@@ -109,7 +111,7 @@ pub(crate) fn recheck_in(home: &Path, record: &GameRecord, letters: &Letters) ->
     let mut cache: ScanCache =
         serde_json::from_str(&text).with_context(|| format!("Cannot read {}", path.display()))?;
     load_saved_fonts(&mut cache, &work)?;
-    write_plan(record, &game, &work, &cache, &charset)?;
+    write_plan(&work, &make_plan(record, &game, &work, &cache, &charset)?)?;
     state::open_game_in(home, record)
 }
 
@@ -152,13 +154,17 @@ fn prepare(home: &Path, record: &GameRecord) -> Result<(Game, Project)> {
     Ok((game, work))
 }
 
-fn write_plan(
+fn write_plan(work: &Project, made: &Plan) -> Result<()> {
+    project::write_text(&work.plan, &plan::to_json(made)?)
+}
+
+fn make_plan(
     record: &GameRecord,
     game: &Game,
     work: &Project,
     cache: &ScanCache,
     charset: &Charset,
-) -> Result<()> {
+) -> Result<Plan> {
     let previous = match work.plan.is_file() {
         true => Some(plan::load(&work.plan)?),
         false => None,
@@ -184,11 +190,10 @@ fn write_plan(
         legacy: coverage::check_legacy_fonts(&cache.result, charset),
     };
     let made = plan::make_plan(scanned, charset, &charset.name, chars.as_deref());
-    let made = match &previous {
+    Ok(match &previous {
         Some(previous) => plan::keep_user_choices(made, previous),
         None => made,
-    };
-    project::write_text(&work.plan, &plan::to_json(&made)?)
+    })
 }
 
 fn load_saved_fonts(cache: &mut ScanCache, work: &Project) -> Result<()> {

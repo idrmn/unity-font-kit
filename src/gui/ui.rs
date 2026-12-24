@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use freya::prelude::{State, use_hook, use_state};
 
 use super::sort::Sort;
+use super::specimen::Faces;
 use crate::session::{self, FontKey, FontOption, GameView, Letters, Library, Progress};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +19,7 @@ pub enum Dialog {
     SaveFonts,
     Letters,
     Mark,
+    ChangedFiles,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -64,6 +66,9 @@ pub struct Ui {
     pub marked: State<Vec<FontKey>>,
     pub sort: State<Sort>,
     pub statuses: State<HashMap<String, session::GameStatus>>,
+    /// The text the font previews show; empty for their default.
+    pub sample: State<String>,
+    pub faces: State<Faces>,
 }
 
 impl fmt::Debug for Ui {
@@ -109,5 +114,7 @@ pub fn use_ui() -> Ui {
         marked: use_state(Vec::new),
         sort: use_state(Sort::default),
         statuses: use_state(HashMap::new),
+        sample: use_state(String::new),
+        faces: use_state(Faces::default),
     }
 }

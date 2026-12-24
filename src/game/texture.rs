@@ -38,7 +38,7 @@ pub fn read_alpha(texture: &Value, source: &Source) -> Result<Gray> {
         ALPHA8 => (1, 0),
         RGBA32 => (4, 3),
         ARGB32 => (4, 0),
-        _ => bail!("Not implemented texture format: {format}"),
+        _ => bail!("texture format {format} is not supported"),
     };
     let (width, height) = (usize::try_from(width)?, usize::try_from(height)?);
     if data.len() < width * height * stride {

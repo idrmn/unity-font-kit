@@ -11,7 +11,7 @@ use freya::prelude::{
 
 use super::theme::{self, CONTENT, TEXT};
 use super::ui::{self, Ui};
-use super::{dialogs, game, sidebar, tasks};
+use super::{dialogs, game, sidebar, specimen, tasks};
 use crate::session::{self, ScanDepth};
 
 pub fn run() {
@@ -36,6 +36,7 @@ pub fn app() -> impl IntoElement {
     let ui = ui::use_ui();
     use_side_effect(move || recheck_letters(ui));
     use_side_effect(move || note_statuses(ui));
+    use_side_effect(move || specimen::load_faces(ui));
     rect()
         .expanded()
         .horizontal()

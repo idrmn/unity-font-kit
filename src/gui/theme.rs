@@ -5,11 +5,11 @@ use freya::prelude::{
     Alignment, Border, BorderAlignment, BorderWidth, Button, ButtonColorsThemePartial,
     ButtonColorsThemePreference, ButtonLayoutThemePreference, CheckboxThemePreference, ChildrenExt,
     Color, ColorsSheet, ContainerSizeExt, ContainerWithContentExt, CornerRadius, FontWeight, Gaps,
-    InputColorsThemePreference, InputLayoutThemePreference, Label, MenuContainerThemePreference,
-    MenuItemThemePreference, PopupThemePreference, Preference, ProgressBarThemePreference, Rect,
-    ScrollBarThemePreference, SelectThemePreference, Shadow, Size, StyleExt,
-    SwitchColorsThemePreference, TextOverflow, TextStyleExt, Theme, TooltipThemePreference, label,
-    light_theme, rect,
+    InputColorsThemePartial, InputColorsThemePreference, InputLayoutThemePreference, Label,
+    MenuContainerThemePreference, MenuItemThemePreference, PopupThemePreference, Preference,
+    ProgressBarThemePreference, Rect, ScrollBarThemePreference, SelectThemePreference, Shadow,
+    Size, StyleExt, SwitchColorsThemePreference, TextOverflow, TextStyleExt, Theme,
+    TooltipThemePreference, label, light_theme, rect,
 };
 
 pub const FONT: &str = "IBM Plex Sans";
@@ -198,6 +198,16 @@ pub fn primary_with(icon: Icon, label: &str) -> Button {
 #[must_use]
 pub fn secondary_with(icon: Icon, label: &str) -> Button {
     Button::new().child(labelled(icon, label, TEXT))
+}
+
+/// The field that matters most on its surface stands out from the tinted ones.
+#[must_use]
+pub fn raised_input() -> InputColorsThemePartial {
+    InputColorsThemePartial {
+        background: Some(Preference::Specific(RAISED)),
+        border_fill: Some(Preference::Specific(CONTROL_BORDER)),
+        ..Default::default()
+    }
 }
 
 fn labelled(icon: Icon, label: &str, color: Color) -> Rect {

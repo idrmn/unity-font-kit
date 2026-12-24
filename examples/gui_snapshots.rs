@@ -12,20 +12,27 @@ use freya_testing::prelude::TestingRunner;
 use unity_font_kit::session::ScanDepth;
 use unity_font_kit::{progress, session};
 
+const TYPED: &str = "Їжак ґаздує під щирим єством";
+
 fn settle(runner: &mut TestingRunner, millis: u64) {
     runner.poll(Duration::from_millis(20), Duration::from_millis(millis));
+}
+
+fn click(runner: &mut TestingRunner, scale: f64, (x, y): (f64, f64)) {
+    let point = (x * scale, y * scale);
+    runner.move_cursor(point);
+    runner.click_cursor(point);
+    settle(runner, 100);
 }
 
 fn shoot(
     runner: &mut TestingRunner,
     (out, scale): (&Path, f64),
     name: &str,
-    click: Option<(f64, f64)>,
+    at: Option<(f64, f64)>,
 ) {
-    if let Some((x, y)) = click {
-        let point = (x * scale, y * scale);
-        runner.move_cursor(point);
-        runner.click_cursor(point);
+    if let Some(point) = at {
+        click(runner, scale, point);
         settle(runner, 3000);
     }
     runner.render_to_file(out.join(name));
@@ -53,6 +60,7 @@ fn prepare(game: &Path, font: &Path) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let out = Path::new(&args[1]);
+    std::fs::create_dir_all(out)?;
     prepare(Path::new(&args[2]), Path::new(&args[3]))?;
     let scale: f64 = args
         .get(4)
@@ -65,24 +73,17 @@ fn main() -> Result<()> {
         scale,
     );
     settle(&mut runner, 600);
-    shoot(&mut runner, (out, scale), "1-empty.png", None);
-    shoot(&mut runner, (out, scale), "2-game.png", Some((120., 60.)));
-    shoot(
-        &mut runner,
-        (out, scale),
-        "3-legacy.png",
-        Some((450., 251.)),
-    );
-    shoot(&mut runner, (out, scale), "4-tmp.png", Some((450., 304.)));
-    shoot(
-        &mut runner,
-        (out, scale),
-        "5-picker.png",
-        Some((1018., 207.)),
-    );
-    shoot(&mut runner, (out, scale), "6-cancel.png", Some((10., 10.)));
-    shoot(&mut runner, (out, scale), "7-remove.png", Some((253., 73.)));
-    shoot(&mut runner, (out, scale), "8-cancel.png", Some((10., 10.)));
-    shoot(&mut runner, (out, scale), "9-select.png", Some((370., 94.)));
+    let out = (out, scale);
+    shoot(&mut runner, out, "1-empty.png", None);
+    shoot(&mut runner, out, "2-game.png", Some((120., 60.)));
+    shoot(&mut runner, out, "3-changes.png", Some((915., 106.)));
+    shoot(&mut runner, out, "4-closed.png", Some((10., 10.)));
+    click(&mut runner, scale, (420., 106.));
+    runner.write_text(TYPED);
+    settle(&mut runner, 600);
+    shoot(&mut runner, out, "5-typed.png", None);
+    shoot(&mut runner, out, "6-picker.png", Some((1060., 216.)));
+    shoot(&mut runner, out, "7-closed.png", Some((10., 10.)));
+    shoot(&mut runner, out, "8-remove.png", Some((253., 73.)));
     Ok(())
 }

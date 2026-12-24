@@ -21,6 +21,10 @@
 7. Close the game and click **Apply**.
 8. Start the game and check the text.
 
+Each row shows a line of text in its font. To see your own text, type it in **Type to preview**; the font picker shows the same text. A dashed box marks a character the font does not have.
+
+After **Apply**, click **changed files...** above the table to see which game files `ufk` changed and which fonts are in them.
+
 To put the original files back, close the game and click **Restore**.
 
 **Save fonts...** saves the game's own fonts as TTF or OTF files, and TextMeshPro atlases as PNG, for work in a font editor.
@@ -29,7 +33,7 @@ To put the original files back, close the game and click **Restore**.
 
 ## Find which font is which
 
-A font's name rarely tells where the game shows it, and some games swap fonts at run time.
+Compare the text in the game with the previews in the table first. If fonts look alike, or the game swaps fonts at run time, mark them:
 
 1. Click **Mark...** and tick the fonts you want to find.
 2. Click **Generate**. Each marked font draws its number from the table over every letter. The text stays readable.

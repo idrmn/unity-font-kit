@@ -36,7 +36,7 @@ flate2 = "1.1.10"
 tar = "0.4.46"
 zip = { version = "9.0.4", default-features = false, features = ["deflate-flate2"] }
 crc32fast = "1.5.2"
-freya = { version = "0.4.3", features = ["zoom-shortcuts"] }
+freya = { version = "0.4.3", features = ["zoom-shortcuts", "engine"] }
 rfd = "0.17"
 blocking = "1.7"
 bytes = "1"
@@ -44,6 +44,7 @@ base64 = "0.23.1"
 async-channel = "2.5.0"
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 dirs = "7.0.0"
+open = "5.4.5"
 write-fonts = "0.54.1"
 kurbo = "0.13"
 

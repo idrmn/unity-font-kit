@@ -1,8 +1,11 @@
+use std::rc::Rc;
+
 use anyhow::{Context, Result};
-use png::{ColorType, Encoder};
+use png::{ColorType, Compression, Encoder};
+use rabex::files::serializedfile::ObjectInfo;
 use serde_json::Value;
 
-use crate::game::assets::{self, Fit, Tpk};
+use crate::game::assets::{self, Fit, Source, Tpk, Unit};
 use crate::game::folder;
 use crate::game::scan::{self, Pointers, Reader, Ref};
 use crate::game::texture;
@@ -15,7 +18,7 @@ use super::{FontKey, GameView, state};
 
 pub fn atlas_png(view: &GameView, key: &FontKey) -> Result<Option<Vec<u8>>> {
     match read_game_font(view, key)? {
-        Some(atlas) => Ok(Some(encode_gray(&atlas)?)),
+        Some(atlas) => Ok(Some(encode_gray(&atlas, Compression::Balanced)?)),
         None => Ok(None),
     }
 }
@@ -37,14 +40,7 @@ pub(super) fn read_legacy_data(view: &GameView, entry: &Entry) -> Result<Option<
     let path = project::original_file(Some(&work.backup), &game.data_dir, &place.file);
     let home = game.data_dir.join(&place.file);
     let source = assets::open(&path, home.parent())?;
-    let found = source.units.iter().find_map(|unit| {
-        let named = place.cab.is_empty() || unit.name == place.cab;
-        Some((
-            unit,
-            unit.file.get_object_info(place.path_id).filter(|_| named)?,
-        ))
-    });
-    let Some((unit, info)) = found else {
+    let Some((unit, info)) = find_object(&source, place) else {
         return Ok(None);
     };
     let tpk = Tpk::embedded();
@@ -66,42 +62,51 @@ fn read_game_font(view: &GameView, key: &FontKey) -> Result<Option<Gray>> {
     let generator =
         typetrees::build_generator(&game.unity_version, typetrees::find_dll_dir(&game)?)?;
     let reader = Reader::new(generator.as_ref(), "");
-    let found = source.units.iter().find_map(|unit| {
-        let named = place.cab.is_empty() || unit.name == place.cab;
-        Some((
-            unit,
-            unit.file.get_object_info(place.path_id).filter(|_| named)?,
-        ))
-    });
-    let (unit, info) =
-        found.with_context(|| format!("{}: not found in {}", entry.font, place.file))?;
+    let (unit, info) = find_object(&source, place)
+        .with_context(|| format!("{}: not found in {}", entry.font, place.file))?;
     let node = scan::tree_node(&source, unit, info, &reader)
         .with_context(|| format!("{}: cannot read the font", entry.font))?;
     let Value::Object(tree) = assets::read_value(unit, info, &node, Fit::Exact)? else {
         return Ok(None);
     };
     let font = scan::read_tmp_font(&path, &Pointers::of(unit), place.path_id, &tree)?;
-    let Some(Ref {
-        serialized_file: file,
-        path_id,
-    }) = font.atlases.iter().flatten().flatten().next()
+    match font.atlases.iter().flatten().flatten().next() {
+        Some(reference) => read_atlas(&source, reference),
+        None => Ok(None),
+    }
+}
+
+pub(super) fn find_object<'a>(
+    source: &'a Source,
+    place: &Place,
+) -> Option<(&'a Rc<Unit>, &'a ObjectInfo)> {
+    source
+        .units
+        .iter()
+        .filter(|unit| place.cab.is_empty() || unit.name == place.cab)
+        .find_map(|unit| Some((unit, unit.file.get_object_info(place.path_id)?)))
+}
+
+/// None when the texture is in a file outside this source.
+pub(super) fn read_atlas(source: &Source, reference: &Ref) -> Result<Option<Gray>> {
+    let Some(unit) = source
+        .units
+        .iter()
+        .find(|unit| unit.name == reference.serialized_file)
     else {
         return Ok(None);
     };
-    let Some(atlas_unit) = source.units.iter().find(|unit| &unit.name == file) else {
-        return Ok(None);
-    };
-    let atlas = atlas_unit
+    let info = unit
         .file
-        .get_object_info(*path_id)
+        .get_object_info(reference.path_id)
         .context("No atlas texture")?;
     let tpk = Tpk::embedded();
-    let node = assets::node_for(atlas_unit, atlas, &tpk).context("No Texture2D typetree")?;
-    let texture = assets::read_value(atlas_unit, atlas, &node, Fit::Prefix)?;
-    Ok(Some(texture::read_alpha(&texture, &source)?))
+    let node = assets::node_for(unit, info, &tpk).context("No Texture2D typetree")?;
+    let texture = assets::read_value(unit, info, &node, Fit::Prefix)?;
+    texture::read_alpha(&texture, source).map(Some)
 }
 
-fn encode_gray(image: &Gray) -> Result<Vec<u8>> {
+pub(super) fn encode_gray(image: &Gray, compression: Compression) -> Result<Vec<u8>> {
     let mut png = Vec::new();
     let mut encoder = Encoder::new(
         &mut png,
@@ -109,6 +114,7 @@ fn encode_gray(image: &Gray) -> Result<Vec<u8>> {
         u32::try_from(image.height)?,
     );
     encoder.set_color(ColorType::Grayscale);
+    encoder.set_compression(compression);
     encoder.write_header()?.write_image_data(&image.data)?;
     Ok(png)
 }

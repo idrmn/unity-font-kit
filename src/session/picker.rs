@@ -149,6 +149,8 @@ mod tests {
             scan_errors: Vec::new(),
             rechecks: false,
             numbers: HashMap::new(),
+            changes: Vec::new(),
+            previews: None,
             letters: letters_from_preset("uk").unwrap(),
             home: home.path().to_path_buf(),
         };

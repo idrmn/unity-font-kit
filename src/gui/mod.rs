@@ -4,6 +4,7 @@ mod game;
 mod icons;
 mod sidebar;
 mod sort;
+mod specimen;
 mod tasks;
 mod text_area;
 mod theme;

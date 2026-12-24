@@ -59,6 +59,11 @@ pub fn add_game(library: &Library, path: &Path) -> Result<(Library, GameRecord)>
 }
 
 /// Reading a game takes a while; the library it goes into is taken only once it is read.
+/// The folder the changed files are named from.
+pub fn find_data_folder(record: &GameRecord) -> Result<PathBuf> {
+    Ok(folder::locate(&record.folder)?.data_dir)
+}
+
 pub fn read_game(path: &Path) -> Result<GameRecord> {
     Ok(make_record(&folder::locate(path)?))
 }
