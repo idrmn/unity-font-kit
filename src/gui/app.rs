@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::panic;
 use std::thread;
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use freya::prelude::{
     ChildrenExt, Component, ContainerPositionExt, ContainerSizeExt, ContainerWithContentExt,
     Content, Event, EventHandlersExt, IntoElement, LaunchConfig, Layer, LayerExt, Position,
     PressEventData, Size, StyleExt, TextStyleExt, WindowConfig, WritableUtils, launch, rect, spawn,
-    use_init_theme, use_side_effect,
+    use_hook, use_init_theme, use_side_effect,
 };
 
 use super::theme::{self, CONTENT, TEXT};
@@ -31,7 +32,20 @@ pub fn run() {
     )
 }
 
+/// Freya's release build ends the app at any panic. The threads that read games catch their own,
+/// so one broken file must not close the window.
+fn keep_open_on_worker_panics() {
+    let window = thread::current().id();
+    let end_app = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        if thread::current().id() == window {
+            end_app(info);
+        }
+    }));
+}
+
 pub fn app() -> impl IntoElement {
+    use_hook(keep_open_on_worker_panics);
     use_init_theme(theme::build);
     let ui = ui::use_ui();
     use_side_effect(move || recheck_letters(ui));

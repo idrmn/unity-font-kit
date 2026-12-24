@@ -1,7 +1,8 @@
 use std::fmt;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use rabex::UnityVersion;
 use rabex::objects::ClassId;
 use rabex::tpk::TpkTypeTreeBlob;
@@ -50,10 +51,14 @@ pub fn generate_script_tree(
     class: &str,
 ) -> Result<TypeTreeNode> {
     let file_name = assembly_file_name(assembly);
-    let script = generator
-        .assemblies
-        .generate_from_dir(&generator.dll_dir, &file_name, namespace, class)?
-        .with_context(|| format!("no {namespace}.{class} in {assembly}"))?;
+    // dotnetdll panics on some DLLs that .NET itself accepts.
+    let script = panic::catch_unwind(AssertUnwindSafe(|| {
+        generator
+            .assemblies
+            .generate_from_dir(&generator.dll_dir, &file_name, namespace, class)
+    }))
+    .map_err(|_| anyhow!("ufk could not read {assembly}"))??
+    .with_context(|| format!("no {namespace}.{class} in {assembly}"))?;
     let base = TpkTypeTreeBlob::embedded()
         .get_typetree_node(ClassId::MonoBehaviour, &generator.version)
         .with_context(|| format!("no MonoBehaviour typetree for Unity {}", generator.version))?;
