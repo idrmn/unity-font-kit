@@ -51,6 +51,8 @@ kurbo = "0.13"
 [patch.crates-io]
 # Local fixes: write m_RefTypes (Unity 6 globalgamemanagers.assets); read maps as lists of pairs.
 rabex = { path = "vendor/rabex" }
+# Reads DLLs with [MarshalAs(LPArray)] that name no element type; dotnetdll 0.5.1 still panics on them.
+dotnetdll = { path = "vendor/dotnetdll" }
 # FreeType 2.13.2 from release sources, built statically (see vendor/freetype-sys/Cargo.toml).
 freetype-sys = { path = "vendor/freetype-sys" }
 

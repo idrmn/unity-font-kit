@@ -1136,8 +1136,6 @@ dependencies = [
 [[package]]
 name = "dotnetdll"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4ceead5fe7f3432ee029926f04a2bbd31953adda9ae96b83ab1061f12ed934f"
 dependencies = [
  "bitfield",
  "bitvec",
