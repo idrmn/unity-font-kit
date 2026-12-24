@@ -125,13 +125,16 @@ restore_files() {
     [ -f "$remembered" ] || fail "The fonts are not installed, nothing to restore."
     data=$(find_data)
     check_restore
+    # Catalogs come first in the list; their checksums must go back last.
+    sed '1!G;h;$!d' "$patch/files.tsv" > "$patch/restore.tsv"
     while IFS="$tab" read -r original patched delta file; do
         [ "$(sha "$data/$file")" = "$patched" ] || continue
         name=$(basename "$delta" .vcdiff)
         cp "$backup/$name" "$data/$file.ufk-partial"
         move_checked "$data/$file.ufk-partial" "$original" "$data/$file"
         echo "Restored $file"
-    done < "$patch/files.tsv"
+    done < "$patch/restore.tsv"
+    rm -f "$patch/restore.tsv"
     rm -rf "$backup" "$remembered"
     echo "Done. The game has its original files again."
 }

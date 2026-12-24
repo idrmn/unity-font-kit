@@ -76,6 +76,9 @@ pub(crate) struct Saved {
     /// The letters the applied fonts were baked with; empty in files from older versions.
     #[serde(default)]
     pub letters: String,
+    /// The last build went to the game only in part, or not at all, so `patched` and the game may differ.
+    #[serde(default)]
+    pub unfinished: bool,
 }
 
 impl Saved {
@@ -233,6 +236,7 @@ pub fn set_source(view: &GameView, key: &FontKey, source: Option<PathBuf>) -> Re
     change_entry(view, &work, key, |entry| Entry {
         source: text.clone(),
         skip: !chosen,
+        chosen: true,
         ..entry.clone()
     })
 }
@@ -275,6 +279,7 @@ pub fn clear_choices(view: &GameView) -> Result<GameView> {
         .map(|entry| Entry {
             source: String::new(),
             skip: true,
+            chosen: true,
             ..entry.clone()
         })
         .collect();
@@ -351,7 +356,8 @@ fn with_statuses(view: GameView, work: &Project, saved: &Saved) -> Result<GameVi
         return Ok(view);
     };
     let wanted = list_wanted(plan, &work.plan);
-    let applied = view.state == GameState::Applied && saved.has_letters(&view.letters);
+    let applied =
+        view.state == GameState::Applied && saved.has_letters(&view.letters) && !saved.unfinished;
     let statuses = compute_statuses(plan, &wanted, saved, applied);
     let replacements = find_replacements(plan, &work.plan, &view.letters);
     let notes = saved
@@ -514,7 +520,9 @@ pub(crate) fn find_updated_files(work: &Project, data_dir: &Path) -> Result<Vec<
             .into_iter()
             .map(|dir| project::hash_file(&dir.join(&file)))
             .collect::<Result<Vec<_>>>()?;
-        if current != expected && !built.contains(&current) {
+        // A file the update deleted hashes to nothing, as does one a build does not have.
+        let known = !current.is_empty() && (current == expected || built.contains(&current));
+        if !known {
             updated.push(file);
         }
     }
@@ -558,6 +566,7 @@ pub(crate) mod tests {
             note: String::new(),
             places: Vec::new(),
             skip,
+            chosen: false,
             suggested_source: String::new(),
             suggested_skip: false,
             kind: Kind::Tmp,

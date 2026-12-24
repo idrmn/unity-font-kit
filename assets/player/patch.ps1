@@ -93,6 +93,8 @@ function Restore-Files {
         $changed | ForEach-Object { Write-Host "  $($_.Path)" }
         throw "Nothing was changed. Let Steam or your game launcher check the game files instead."
     }
+    # Catalogs come first in the list; their checksums must go back last.
+    [array]::Reverse($files)
     foreach ($f in $files | Where-Object { $_.Current -eq $_.Patched }) {
         Write-Checked $f $f.Original { param($out) Copy-Item -LiteralPath $f.Backup -Destination $out -Force }
         Write-Host "Restored $($f.Path)"

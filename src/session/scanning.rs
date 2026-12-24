@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -16,7 +16,7 @@ use crate::work::plan::{self, Extracted, Plan, Scanned};
 use crate::work::project::{self, Project};
 
 use super::state::{self, Saved};
-use super::{GameRecord, GameState, GameView, Letters, letters, specimens};
+use super::{FontKey, GameRecord, GameState, GameView, Letters, letters, specimens};
 
 const SCAN_FILE: &str = "scan.json";
 
@@ -75,14 +75,30 @@ pub(crate) fn scan_in(
 ) -> Result<GameView> {
     let charset = letters::to_charset(letters)?;
     let (game, work) = prepare(home, record)?;
-    let generator = prepare_generator(&game, progress)?;
+    // Font files and bundles that describe themselves are readable without the game's code.
+    let (generator, code_error) = match prepare_generator(&game, progress) {
+        Ok(generator) => (generator, None),
+        Err(error) => (None, Some(error)),
+    };
     let listed = folder::list_asset_files(&game, depth, progress)?;
     let files = add_known_font_files(listed, &game, &work)?;
-    let result = scan_originals(&game, &work, &files, generator.as_ref(), progress);
+    let mut result = scan_originals(&game, &work, &files, generator.as_ref(), progress);
+    // Cpp2IL's own output follows on more lines.
+    let first_line = |error: &anyhow::Error| {
+        let text = format!("{error:#}");
+        let line = text.lines().next().unwrap_or_default();
+        line.trim_end_matches(':').to_string()
+    };
+    result.errors.extend(code_error.iter().map(first_line));
     progress::check(progress, "Saving the fonts")?;
     let extracted = save_game_fonts(&result, &game, &work)?;
     let cache = ScanCache { extracted, result };
     let made = make_plan(record, &game, &work, &cache, &charset)?;
+    if let Some(error) = code_error
+        && (made.fonts.is_empty() || loses_fonts(&work, &made)?)
+    {
+        return Err(error);
+    }
     specimens::save(&game, &work, &made, &cache, generator.as_ref(), progress)?;
     // The cache first: a plan is always rebuilt from it, never the other way round.
     state::write_json(&work.work.join(SCAN_FILE), &cache)?;
@@ -131,7 +147,7 @@ fn add_known_font_files(listed: Vec<PathBuf>, game: &Game, work: &Project) -> Re
     let known: BTreeSet<PathBuf> = plan::load(&work.plan)?
         .fonts
         .iter()
-        .flat_map(|entry| &entry.places)
+        .flat_map(|entry| entry.places.iter().chain(&entry.resets))
         .map(|place| game.data_dir.join(&place.file))
         .filter(|path| path.is_file())
         .collect();
@@ -152,6 +168,19 @@ fn prepare(home: &Path, record: &GameRecord) -> Result<(Game, Project)> {
     std::fs::create_dir_all(&work.work)
         .with_context(|| format!("Cannot create {}", work.work.display()))?;
     Ok((game, work))
+}
+
+/// A scan without the game's code must not drop fonts, and the choices for them, found with it.
+fn loses_fonts(work: &Project, made: &Plan) -> Result<bool> {
+    if !work.plan.is_file() {
+        return Ok(false);
+    }
+    let found: HashSet<FontKey> = made.fonts.iter().map(FontKey::of).collect();
+    let before = plan::load(&work.plan)?;
+    Ok(before
+        .fonts
+        .iter()
+        .any(|entry| !found.contains(&FontKey::of(entry))))
 }
 
 fn write_plan(work: &Project, made: &Plan) -> Result<()> {

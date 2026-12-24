@@ -7,19 +7,32 @@ use crate::work::plan::Kind;
 
 use super::{FontKey, GameView, atlas};
 
-pub fn save_font_files(view: &GameView, keys: &[FontKey], folder: &Path) -> Result<Vec<PathBuf>> {
+/// The files written, and why the other fonts were not saved.
+pub fn save_font_files(
+    view: &GameView,
+    keys: &[FontKey],
+    folder: &Path,
+) -> Result<(Vec<PathBuf>, Vec<String>)> {
     let mut taken = HashSet::new();
-    let mut written = Vec::new();
+    let (mut written, mut failed) = (Vec::new(), Vec::new());
     for key in keys {
-        let Some((data, extension)) = read_font_file(view, key)? else {
-            continue;
+        let (data, extension) = match read_font_file(view, key) {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                failed.push(format!("{}: the game holds no font data for it", key.font));
+                continue;
+            }
+            Err(error) => {
+                failed.push(format!("{}: {error:#}", key.font));
+                continue;
+            }
         };
         let target = pick_name(folder, &key.font, extension, &mut taken);
         std::fs::write(&target, data)
             .with_context(|| format!("Cannot write {}", target.display()))?;
         written.push(target);
     }
-    Ok(written)
+    Ok((written, failed))
 }
 
 fn read_font_file(view: &GameView, key: &FontKey) -> Result<Option<(Vec<u8>, &'static str)>> {

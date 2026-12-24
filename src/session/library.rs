@@ -11,6 +11,7 @@ use crate::game::folder::{self, Backend, Game};
 use super::state;
 
 const LIBRARY_FILE: &str = "games.json";
+const UNREADABLE_FILE: &str = "games.unreadable.json";
 const DATA_SUFFIX: &str = "_Data";
 // Long enough to tell game folders apart, short enough for Windows' 260-character paths.
 const ID_HASH: usize = 8;
@@ -51,19 +52,25 @@ pub(crate) fn read_library(home: &Path) -> Result<Library> {
 }
 
 pub(crate) fn write_library(home: &Path, library: &Library) -> Result<()> {
-    state::write_json(&home.join(LIBRARY_FILE), library)
+    let path = home.join(LIBRARY_FILE);
+    // The window goes on with an empty list when it cannot read the file; the games in it must survive that.
+    if read_library(home).is_err() {
+        std::fs::rename(&path, home.join(UNREADABLE_FILE))
+            .with_context(|| format!("Cannot rename {}", path.display()))?;
+    }
+    state::write_json(&path, library)
 }
 
 pub fn add_game(library: &Library, path: &Path) -> Result<(Library, GameRecord)> {
     Ok(add_record(library, read_game(path)?))
 }
 
-/// Reading a game takes a while; the library it goes into is taken only once it is read.
 /// The folder the changed files are named from.
 pub fn find_data_folder(record: &GameRecord) -> Result<PathBuf> {
     Ok(folder::locate(&record.folder)?.data_dir)
 }
 
+/// Reading a game takes a while; the library it goes into is taken only once it is read.
 pub fn read_game(path: &Path) -> Result<GameRecord> {
     Ok(make_record(&folder::locate(path)?))
 }
@@ -198,5 +205,15 @@ mod tests {
     fn a_missing_library_file_is_an_empty_library() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(read_library(home.path()).unwrap(), Library::default());
+    }
+
+    #[test]
+    fn an_unreadable_library_file_is_kept_aside() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(LIBRARY_FILE), "{broken").unwrap();
+        write_library(home.path(), &Library::default()).unwrap();
+        assert_eq!(read_library(home.path()).unwrap(), Library::default());
+        let kept = std::fs::read_to_string(home.path().join(UNREADABLE_FILE)).unwrap();
+        assert_eq!(kept, "{broken");
     }
 }

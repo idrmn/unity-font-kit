@@ -94,9 +94,7 @@ fn start<T: Send + 'static>(
                 let _ = sender.try_send(progress);
                 !STOP.load(Ordering::Relaxed)
             };
-            // A bug in the work shows as an error instead of ending the app.
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&report)))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("ufk stopped on an internal error")))
+            catch(|| work(&report))
         })
         .await;
         finished.set(true);
@@ -115,6 +113,19 @@ fn start<T: Send + 'static>(
     });
 }
 
+/// A bug in the work shows as an error instead of ending the app.
+fn catch<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("ufk stopped on an internal error")))
+}
+
+/// Reads off the window's thread without marking the window busy.
+pub async fn read_aside<T: Send + 'static>(
+    read: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    blocking::unblock(move || catch(read)).await
+}
+
 /// A failed task may have changed files before it stopped, so the shown state is read again.
 fn reload_view(ui: Ui) {
     let Some(record) = ui.view.peek().as_ref().map(|game| game.record.clone()) else {
@@ -124,7 +135,7 @@ fn reload_view(ui: Ui) {
     spawn_forever(async move {
         let id = record.id.clone();
         // The task's own error is already shown; a failed reload adds nothing to it.
-        let Ok(fresh) = blocking::unblock(move || session::open_game(&record)).await else {
+        let Ok(fresh) = read_aside(move || session::open_game(&record)).await else {
             return;
         };
         if view

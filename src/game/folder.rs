@@ -134,19 +134,20 @@ pub fn detect_backend(data_dir: &Path) -> Backend {
 pub fn list_asset_files(game: &Game, depth: ScanDepth, report: Report) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for path in list_sorted(&game.data_dir)? {
-        if path.is_file() && is_top_level(&path, depth)? {
+        if path.is_file() && is_top_level(&path, depth) {
             files.push(path);
         }
     }
-    let mut nested = Vec::new();
-    walk(&game.data_dir, &mut nested)?;
+    let (mut nested, mut closed) = (Vec::new(), Vec::new());
+    walk(&game.data_dir, &mut nested, &mut closed);
     sort_paths(&mut nested);
     nested.retain(|path| is_bundle_candidate(path, &game.data_dir, depth));
     for path in progress::track(&nested, LISTING, |path| disk::file_name(path), report) {
-        if is_unity_file(path)? {
+        if may_be_unity_file(path) {
             files.push(path.clone());
         }
     }
+    files.extend(closed);
     progress::check(report, LISTING)?;
     Ok(files)
 }
@@ -159,18 +160,23 @@ fn is_named_like_font(path: &Path, data_dir: &Path) -> bool {
         .contains("font")
 }
 
-fn is_top_level(path: &Path, depth: ScanDepth) -> Result<bool> {
+fn is_top_level(path: &Path, depth: ScanDepth) -> bool {
     let name = disk::file_name(path);
     if is_top_level_name(&name) {
-        return Ok(true);
+        return true;
     }
     if is_scene_name(&name) {
-        return Ok(depth == ScanDepth::Deep);
+        return depth == ScanDepth::Deep;
     }
     if is_skipped(path) || (depth == ScanDepth::Fast && !name.to_lowercase().contains("font")) {
-        return Ok(false);
+        return false;
     }
-    is_unity_file(path)
+    may_be_unity_file(path)
+}
+
+/// A file that cannot be opened goes to the scan, which names it among its errors.
+fn may_be_unity_file(path: &Path) -> bool {
+    is_unity_file(path).unwrap_or(true)
 }
 
 fn is_bundle_candidate(path: &Path, data_dir: &Path, depth: ScanDepth) -> bool {
@@ -380,16 +386,19 @@ fn list_sorted(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Symlinked folders are not followed, so a link loop cannot hang the scan.
-fn walk(dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(dir).with_context(|| format!("Cannot read {}", dir.display()))? {
-        let entry = entry?;
+/// Folders that cannot be read go to `closed`.
+fn walk(dir: &Path, found: &mut Vec<PathBuf>, closed: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        closed.push(dir.to_path_buf());
+        return;
+    };
+    for entry in entries.flatten() {
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            walk(&path, found)?;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            walk(&path, found, closed);
         }
         found.push(path);
     }
-    Ok(())
 }
 
 /// Case-insensitive on Windows, like its file system.

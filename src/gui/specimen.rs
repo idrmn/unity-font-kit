@@ -15,6 +15,7 @@ use freya::prelude::{
     Element, KeyExt, RenderCallback, Size, WritableUtils, canvas, rect, spawn,
 };
 
+use super::tasks;
 use super::theme::{self, TERTIARY, TEXT, WARN};
 use super::ui::Ui;
 use crate::fonts::numbers::LETTERS;
@@ -230,14 +231,15 @@ pub fn load_faces(ui: Ui) {
         });
         let owner = owner.clone();
         spawn(async move {
-            let read = blocking::unblock(move || -> HashMap<FontKey, Face> {
-                session::load_specimens(&game)
-                    .unwrap_or_default()
+            let read = tasks::read_aside(move || {
+                let specimens = session::load_specimens(&game)?;
+                Ok(specimens
                     .into_iter()
                     .map(|(key, specimen)| (key, Face::read(specimen)))
-                    .collect()
+                    .collect())
             })
-            .await;
+            .await
+            .unwrap_or_default();
             if faces.peek().owner.as_ref() == Some(&owner) {
                 faces.write().game = Some(read);
             }
@@ -255,8 +257,10 @@ pub fn load_faces(ui: Ui) {
         .files
         .extend(new.iter().map(|path| (path.clone(), None)));
     spawn(async move {
-        let read = blocking::unblock(move || -> Vec<(PathBuf, Option<Face>)> {
-            new.into_iter()
+        let asked = new.clone();
+        let read = tasks::read_aside(move || {
+            Ok(new
+                .into_iter()
                 .map(|path| {
                     let specimen = match std::fs::read(&path) {
                         Ok(data) => Specimen::File(data),
@@ -264,9 +268,16 @@ pub fn load_faces(ui: Ui) {
                     };
                     (path, Some(Face::read(specimen)))
                 })
-                .collect()
+                .collect::<Vec<_>>())
         })
-        .await;
+        .await
+        .unwrap_or_else(|error| {
+            let failed = Face::Missing(format!("{error:#}"));
+            asked
+                .into_iter()
+                .map(|path| (path, Some(failed.clone())))
+                .collect()
+        });
         if faces.peek().owner.as_ref() == Some(&owner) {
             faces.write().files.extend(read);
         }

@@ -67,6 +67,8 @@ pub struct Entry {
     pub note: String,
     pub places: Vec<Place>,
     pub skip: bool,
+    /// The user picked the source or kept the original; a new scan does not choose again.
+    pub chosen: bool,
     pub suggested_source: String,
     pub suggested_skip: bool,
     pub kind: Kind,
@@ -527,6 +529,7 @@ fn build_entry(needs: &[Need], candidates: &[Candidate], data_dir: &Path) -> Ent
             })
             .collect(),
         skip: skip_note.is_some(),
+        chosen: false,
         suggested_source: source,
         suggested_skip: skip_note.is_some(),
         kind: first.kind,
@@ -782,8 +785,9 @@ pub fn merge_choice(entry: &Entry, previous: Option<&Entry>) -> Entry {
     let Some(previous) = previous else {
         return entry.clone();
     };
-    let chose_source = previous.source != previous.suggested_source;
-    let chose_skip = previous.skip != previous.suggested_skip;
+    // Plans from older versions have no `chosen`; there only a difference tells a choice.
+    let chose_source = previous.chosen || previous.source != previous.suggested_source;
+    let chose_skip = previous.chosen || previous.skip != previous.suggested_skip;
     if !chose_source && !chose_skip {
         return entry.clone();
     }
@@ -798,6 +802,7 @@ pub fn merge_choice(entry: &Entry, previous: Option<&Entry>) -> Entry {
         } else {
             entry.skip
         },
+        chosen: previous.chosen,
         note: "kept your choice from the last scan".to_string(),
         ..entry.clone()
     }
@@ -914,6 +919,7 @@ mod tests {
             note: String::new(),
             places: places.to_vec(),
             skip: false,
+            chosen: false,
             suggested_source: String::new(),
             suggested_skip: false,
             kind: Kind::Tmp,
@@ -1024,6 +1030,23 @@ mod tests {
         };
         let found = to_candidate(&item, "fonts/Body.ttf");
         assert_eq!(describe_source(found.as_ref()).source, "");
+    }
+
+    #[test]
+    fn keeping_the_original_survives_new_letters_even_when_it_was_suggested() {
+        let kept = Entry {
+            skip: true,
+            suggested_skip: true,
+            chosen: true,
+            ..entry("Body SDF", "Body", "", "", &[])
+        };
+        let suggested = Entry {
+            suggested_source: "fonts/Body.ttf".to_string(),
+            ..entry("Body SDF", "Body", "ł", "fonts/Body.ttf", &[])
+        };
+        let merged = merge_choice(&suggested, Some(&kept));
+        assert_eq!((merged.source.as_str(), merged.skip), ("", true));
+        assert!(merged.chosen);
     }
 
     #[test]

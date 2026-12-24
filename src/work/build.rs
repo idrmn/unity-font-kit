@@ -368,7 +368,7 @@ fn make_resets(
         .collect();
     let fonts = places
         .iter()
-        .map(|(_, place)| find_dynamic_font(place, scanned))
+        .map(|(entry, place)| find_dynamic_font(place, scanned).with_context(|| entry.font.clone()))
         .collect::<Result<Vec<_>>>()?;
     places
         .iter()
@@ -379,6 +379,7 @@ fn make_resets(
                 serialized_file: font.reference.serialized_file.clone(),
                 path_id: place.path_id,
                 font: font.name.clone(),
+                owner: entry.font.clone(),
                 source: source_of(sources, entry)?.clone(),
                 unity_version: version.to_string(),
             })
@@ -686,6 +687,7 @@ mod tests {
             note: String::new(),
             places: places.to_vec(),
             skip: false,
+            chosen: false,
             suggested_source: String::new(),
             suggested_skip: false,
             kind: Kind::Tmp,

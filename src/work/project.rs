@@ -193,7 +193,9 @@ pub fn copy_atomically(source: &Path, target: &Path) -> Result<()> {
             .with_context(|| format!("Cannot create {}", parent.display()))?;
     }
     let partial = partial_path(target);
-    let copied = copy_durably(source, &partial).and_then(|()| std::fs::rename(&partial, target));
+    let copied = copy_durably(source, &partial)
+        .and_then(|()| allow_replacing(target))
+        .and_then(|()| std::fs::rename(&partial, target));
     let Err(error) = copied else {
         return Ok(());
     };
@@ -209,6 +211,30 @@ pub fn copy_atomically(source: &Path, target: &Path) -> Result<()> {
         });
     }
     Err(error).with_context(|| format!("Cannot write {}", target.display()))
+}
+
+/// Windows refuses to rename over a read-only file.
+#[cfg(windows)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "only Unix makes such a file writable by everyone"
+)]
+fn allow_replacing(target: &Path) -> io::Result<()> {
+    let mut permissions = match std::fs::metadata(target) {
+        Ok(found) => found.permissions(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        std::fs::set_permissions(target, permissions)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn allow_replacing(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// On Windows a file the running game holds open gives a sharing or lock violation.
@@ -270,10 +296,12 @@ fn install_with(
         write_installed(project, &installed)?;
     }
     let patched: BTreeSet<&String> = files.iter().collect();
-    for file in list_files(&project.backup)? {
-        if !patched.contains(&file) {
-            copy(&project.backup.join(&file), &data_dir.join(&file))?;
-        }
+    let dropped: Vec<String> = list_files(&project.backup)?
+        .into_iter()
+        .filter(|file| !patched.contains(file))
+        .collect();
+    for file in &dropped {
+        copy(&project.backup.join(file), &data_dir.join(file))?;
     }
     let kept: Hashes = files
         .iter()
@@ -285,6 +313,10 @@ fn install_with(
         })
         .collect();
     write_installed(project, &kept)?;
+    // The game holds these originals again; an old backup would block later changes by other tools.
+    for file in &dropped {
+        disk::remove_file(&project.backup.join(file))?;
+    }
     Ok(files)
 }
 
@@ -308,6 +340,16 @@ pub fn restore(project: &Project, data_dir: &Path) -> Result<Vec<String>> {
     Ok(files)
 }
 
+/// For a game about to leave the list: only files that still hold ufk's changes get their originals.
+pub fn restore_except(project: &Project, data_dir: &Path, updated: &[String]) -> Result<()> {
+    let mut files = catalogs_first(list_files(&project.backup)?);
+    files.reverse();
+    for file in files.iter().filter(|file| !updated.contains(file)) {
+        copy_atomically(&project.backup.join(file), &data_dir.join(file))?;
+    }
+    Ok(())
+}
+
 /// Text files get the system's line ends; the old file stays whole until the new one is on disk.
 pub fn write_text(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
@@ -326,7 +368,7 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
     written.with_context(|| format!("Cannot write {}", path.display()))
 }
 
-fn catalogs_first(files: Vec<String>) -> Vec<String> {
+pub fn catalogs_first(files: Vec<String>) -> Vec<String> {
     let (catalogs, rest): (Vec<String>, Vec<String>) = files
         .into_iter()
         .partition(|file| addressables::is_catalog_file(file));
@@ -394,6 +436,40 @@ pub(crate) mod tests {
         assert_eq!(
             read(data.join("resources.assets")),
             "original resources.assets"
+        );
+        assert!(!work.backup.join("resources.assets").exists());
+    }
+
+    #[test]
+    fn read_only_game_files_are_replaced_and_come_back_read_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, work) = make_game(tmp.path());
+        build_patch(&work, &data, &["resources.assets"]);
+        let file = data.join("resources.assets");
+        let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&file, permissions).unwrap();
+        install(&work, &data).unwrap();
+        assert_eq!(read(file.clone()), "patched");
+        restore(&work, &data).unwrap();
+        assert_eq!(read(file.clone()), "original resources.assets");
+        assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+        assert!(!work.backup.exists());
+        allow_replacing(&file).unwrap();
+    }
+
+    #[test]
+    fn files_a_game_update_replaced_are_not_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, work) = make_game(tmp.path());
+        build_patch(&work, &data, &["resources.assets", "sharedassets0.assets"]);
+        install(&work, &data).unwrap();
+        std::fs::write(data.join("resources.assets"), "updated").unwrap();
+        restore_except(&work, &data, &["resources.assets".to_string()]).unwrap();
+        assert_eq!(read(data.join("resources.assets")), "updated");
+        assert_eq!(
+            read(data.join("sharedassets0.assets")),
+            "original sharedassets0.assets"
         );
     }
 

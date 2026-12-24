@@ -25,11 +25,12 @@ pub fn plan_files(fonts: &[LegacyFont], data_dir: &Path) -> Vec<Extracted> {
         .collect()
 }
 
+/// Windows file names ignore case.
 fn count_repeats(fonts: &[LegacyFont]) -> HashMap<(PathBuf, String), usize> {
     let mut repeats = HashMap::new();
     for font in fonts.iter().filter(|font| !font.data.is_empty()) {
         *repeats
-            .entry((font.file.clone(), safe_stem(&font.name)))
+            .entry((font.file.clone(), safe_stem(&font.name).to_lowercase()))
             .or_insert(0) += 1;
     }
     repeats
@@ -42,7 +43,7 @@ fn place_file(
 ) -> PathBuf {
     let mut stem = safe_stem(&font.name);
     if repeats
-        .get(&(font.file.clone(), stem.clone()))
+        .get(&(font.file.clone(), stem.to_lowercase()))
         .is_some_and(|count| *count > 1)
     {
         stem = format!("{stem} {}", font.reference.path_id);

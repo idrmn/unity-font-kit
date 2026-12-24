@@ -106,7 +106,8 @@ fn export_with(
     fetch: impl Fn(&Xdelta) -> Result<PathBuf>,
     encode: impl Fn(&Path, &Path, &Path, &Path) -> Result<PathBuf>,
 ) -> Result<PathBuf> {
-    let files = project::list_files(&project.patched)?;
+    // The scripts patch in this order and restore in reverse.
+    let files = project::catalogs_first(project::list_files(&project.patched)?);
     if files.is_empty() {
         bail!(
             "Nothing to export in {}, apply fonts to the game first",

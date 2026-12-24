@@ -11,6 +11,8 @@ use skrifa::raw::tables::gpos::{
 use skrifa::raw::tables::kern::SubtableKind;
 use skrifa::raw::{FontRef, TableProvider};
 
+use crate::fonts::font_file;
+
 /// In font units as read from the font, in pixels once scaled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shift<T> {
@@ -81,7 +83,7 @@ pub fn read_kerning(
     point_size: f64,
     unity_version: &str,
 ) -> Result<Vec<PairRecord>> {
-    let font = FontRef::new(font).context("cannot read font")?;
+    let font = font_file::open(font)?;
     let scale = point_size / f64::from(font.head().context("no head table")?.units_per_em());
     let glyph_count = u32::from(font.maxp().context("no maxp table")?.num_glyphs());
     let kern = read_kern_pairs(&font);

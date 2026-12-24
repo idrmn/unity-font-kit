@@ -52,6 +52,9 @@ pub fn unmark_fonts(view: &GameView) -> Result<GameView> {
     if saved.applied.is_empty() {
         return apply::restore(view);
     }
+    if saved.unfinished {
+        bail!("The last Apply did not finish. Press Apply again, or Restore");
+    }
     apply::reject_unwritable(&game.data_dir)?;
     project::install(&work, &game.data_dir)?;
     state::store_saved(
@@ -91,7 +94,7 @@ fn build_once(numbered: &Plan, game: &Game, side: &Project, progress: Report) ->
     }
     project::write_text(&side.plan, &plan::to_json(numbered)?)?;
     let charset = plan::read_charset(numbered, &side.plan)?;
-    let generator = scanning::prepare_generator(game, progress)?;
+    let generator = scanning::prepare_generator(game, progress).unwrap_or_default();
     let options = Options {
         raw_note: typetrees::describe_raw_reading(game),
     };

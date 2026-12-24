@@ -6,11 +6,12 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use crate::disk;
 use crate::downloads;
 use crate::fonts::charsets;
+use crate::game::addressables;
 use crate::game::folder::{self, Game};
 use crate::game::typetrees;
 use crate::progress::{Progress, Report};
 use crate::rebuild::inject::{Done, Options};
-use crate::work::build::{self, Built};
+use crate::work::build::{self, Built, Shared};
 use crate::work::plan::{self, Entry, Kind, Plan};
 use crate::work::project::{self, Hashes, Project};
 
@@ -41,8 +42,13 @@ pub fn apply(view: &GameView, progress: Report) -> Result<GameView> {
     let Some(plan) = view.plan.as_ref() else {
         bail!("Scan the game first");
     };
+    // Shared once, so a font keeps its borrowed source when the font it came from fails.
+    let Shared {
+        plan,
+        notes: borrowed,
+    } = build::share_family_sources(plan.clone());
     let saved = state::load_saved(&work)?;
-    let wanted = state::list_wanted(plan, &work.plan);
+    let wanted = state::list_wanted(&plan, &work.plan);
     let applied_now = state::detect_state(&work, &game.data_dir)? == GameState::Applied;
     if is_unchanged(
         &wanted,
@@ -57,8 +63,8 @@ pub fn apply(view: &GameView, progress: Report) -> Result<GameView> {
     }
     let mut failed: Vec<FontResult> = Vec::new();
     loop {
-        let trying = without_fonts(plan, &failed);
-        match build_and_install(&trying, &game, &work, progress) {
+        let trying = without_fonts(&plan, &failed);
+        match build_and_install(&trying, &borrowed, &game, &work, progress) {
             Ok(results) => {
                 let kept: Wanted = wanted
                     .iter()
@@ -74,6 +80,7 @@ pub fn apply(view: &GameView, progress: Report) -> Result<GameView> {
                     results: [results, failed].concat(),
                     numbers: Vec::new(),
                     letters: super::join_text(&view.letters),
+                    unfinished: false,
                     ..saved
                 };
                 state::store_saved(&work, &applied)?;
@@ -85,7 +92,7 @@ pub fn apply(view: &GameView, progress: Report) -> Result<GameView> {
                 if !named || blamed.is_empty() {
                     let stopped = Saved {
                         results: [blamed, failed].concat(),
-                        ..saved
+                        ..state::load_saved(&work)?
                     };
                     state::store_saved(&work, &stopped)?;
                     return Err(error);
@@ -134,6 +141,7 @@ pub fn restore(view: &GameView) -> Result<GameView> {
             applied: Vec::new(),
             results: Vec::new(),
             numbers: Vec::new(),
+            unfinished: false,
             ..saved
         },
     )?;
@@ -146,9 +154,12 @@ pub fn remove_game_data(record: &GameRecord) -> Result<()> {
     let work = state::open_work(&home, record)?;
     let backed_up = !project::list_files(&work.backup)?.is_empty();
     match super::open_game(record) {
-        Ok(view) => {
-            restore(&view)?;
-        }
+        Ok(view) => match &view.state {
+            GameState::Updated { files } => restore_unchanged(&view, &work, files)?,
+            _ => {
+                restore(&view)?;
+            }
+        },
         Err(error) if backed_up => {
             return Err(error).context(
                 "The game folder is not found, so its original files cannot go back. Connect the drive with the game and try again",
@@ -158,6 +169,16 @@ pub fn remove_game_data(record: &GameRecord) -> Result<()> {
     }
     let folder = state::project_folder(&home, record);
     disk::remove_dir(&folder)
+}
+
+/// Files a game update replaced stay as the update left them.
+fn restore_unchanged(view: &GameView, work: &Project, updated: &[String]) -> Result<()> {
+    if is_game_running(&view.record) {
+        bail!("Close the game first");
+    }
+    let game = folder::locate(&view.record.folder)?;
+    reject_unwritable(&game.data_dir)?;
+    project::restore_except(work, &game.data_dir, updated)
 }
 
 /// The changed files become the originals, so their old backups are deleted.
@@ -187,6 +208,7 @@ pub fn accept_update(view: &GameView) -> Result<GameView> {
             applied: Vec::new(),
             results: Vec::new(),
             numbers: Vec::new(),
+            unfinished: false,
             ..saved
         },
     )?;
@@ -209,7 +231,7 @@ pub(crate) fn prepare_change(view: &GameView) -> Result<(Game, Project)> {
 }
 
 pub(crate) fn is_unchanged(wanted: &Wanted, saved: &Saved, applied_now: bool) -> bool {
-    let clean = saved.results.iter().all(|result| result.error.is_none());
+    let clean = !saved.unfinished && saved.results.iter().all(|result| result.error.is_none());
     clean && applied_now != wanted.is_empty() && *wanted == state::to_wanted(&saved.applied)
 }
 
@@ -233,22 +255,20 @@ pub(crate) fn reject_unwritable(data_dir: &Path) -> Result<()> {
 
 fn build_and_install(
     plan: &Plan,
+    borrowed: &[String],
     game: &Game,
     work: &Project,
     progress: Report,
 ) -> Result<Vec<FontResult>> {
-    let build::Shared {
-        plan: shared,
-        notes: borrowed,
-    } = build::share_family_sources(plan.clone());
-    let charset = plan::read_charset(&shared, &work.plan)?;
-    let flaws = build::check_sources(&build::select_entries(&shared)?, &work.plan, &charset)?;
-    let generator = scanning::prepare_generator(game, progress)?;
+    let charset = plan::read_charset(plan, &work.plan)?;
+    let flaws = build::check_sources(&build::select_entries(plan)?, &work.plan, &charset)?;
+    // Without the game's code the fonts that need it fail by name, and the others still apply.
+    let generator = scanning::prepare_generator(game, progress).unwrap_or_default();
     let options = Options {
         raw_note: typetrees::describe_raw_reading(game),
     };
     let built = build::build(
-        &shared,
+        plan,
         game,
         work,
         generator.as_ref(),
@@ -261,12 +281,20 @@ fn build_and_install(
         total: 1,
         step: "Copying the new files into the game".to_string(),
     });
+    let saved = state::load_saved(work)?;
+    state::store_saved(
+        work,
+        &Saved {
+            unfinished: true,
+            ..saved
+        },
+    )?;
     project::install(work, &game.data_dir)?;
     Ok(collect_results(
-        &shared,
+        plan,
         work,
         &built,
-        &[borrowed, flaws].concat(),
+        &[borrowed, &flaws].concat(),
     ))
 }
 
@@ -288,6 +316,7 @@ fn collect_results(
                 .iter()
                 .flat_map(|done| describe_done(entry, done))
                 .chain(describe_not_baked(entry, built))
+                .chain(describe_unchanged(entry, built))
                 .chain(pick_lines(lines, &[&entry.font, &source]))
                 .collect();
             let FontKey { kind, font, family } = FontKey::of(entry);
@@ -344,6 +373,21 @@ fn describe_not_baked(entry: &Entry, built: &Built) -> Option<String> {
     describe_chars("the new font has no glyph for", chars)
 }
 
+/// A catalog ufk cannot change keeps the checksums of the old bundles.
+fn describe_unchanged(entry: &Entry, built: &Built) -> Option<String> {
+    let files: Vec<String> = entry
+        .places
+        .iter()
+        .map(|place| place.file.clone())
+        .collect();
+    (!built.unchanged.is_empty() && addressables::touches_bundles(&files)).then(|| {
+        format!(
+            "ufk cannot change {}, so the game may refuse this font; check the text in the game",
+            built.unchanged.join(", ")
+        )
+    })
+}
+
 /// Build notes start with the font or the source file they are about.
 fn pick_lines(lines: &[String], names: &[&str]) -> Vec<String> {
     lines
@@ -359,20 +403,19 @@ fn pick_lines(lines: &[String], names: &[&str]) -> Vec<String> {
 }
 
 /// An error that names a font belongs to it; any other error stops every font that was to change.
+/// Only fonts still being tried are blamed, so each round of `apply` has fewer of them.
 fn blame(plan: &Plan, wanted: &Wanted, error: &str) -> Vec<FontResult> {
-    let named: Vec<&Entry> = plan
+    let tried: Vec<&Entry> = plan
         .fonts
         .iter()
+        .filter(|entry| !entry.skip && wanted.contains_key(&FontKey::of(entry)))
+        .collect();
+    let named: Vec<&Entry> = tried
+        .iter()
+        .copied()
         .filter(|entry| error.starts_with(&format!("{}: ", entry.font)))
         .collect();
-    let failed: Vec<&Entry> = match named.is_empty() {
-        true => plan
-            .fonts
-            .iter()
-            .filter(|entry| wanted.contains_key(&FontKey::of(entry)))
-            .collect(),
-        false => named,
-    };
+    let failed = if named.is_empty() { tried } else { named };
     failed
         .into_iter()
         .map(|entry| {
@@ -467,6 +510,55 @@ mod tests {
             std::fs::read_to_string(data.join("resources.assets")).unwrap(),
             "patched"
         );
+    }
+
+    #[test]
+    fn a_patched_file_the_update_deleted_counts_as_updated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = [("fonts_1a2b.bundle", "original")];
+        let (home, record, data, _) = patched_game(tmp.path(), &files);
+        std::fs::remove_file(data.join("fonts_1a2b.bundle")).unwrap();
+        let view = state::open_game_in(&home, &record).unwrap();
+        let files = vec!["fonts_1a2b.bundle".to_string()];
+        assert_eq!(view.state, GameState::Updated { files });
+        let accepted = accept_update(&view).unwrap();
+        assert_eq!(accepted.state, GameState::Original);
+    }
+
+    #[test]
+    fn only_fonts_still_being_tried_are_blamed() {
+        let plan = plan_of(vec![
+            entry("Body SDF", FONT, true),
+            entry("Arial", FONT, false),
+            entry("Title SDF", FONT, false),
+        ]);
+        let wanted = state::list_wanted(&plan, Path::new("plan.ufk.json"));
+        let names = |error: &str| -> Vec<String> {
+            blame(&plan, &wanted, error)
+                .into_iter()
+                .map(|result| result.font)
+                .collect()
+        };
+        assert_eq!(names("Arial: Body SDF: its atlas is shared"), ["Arial"]);
+        assert_eq!(names("Body SDF: broken"), ["Arial", "Title SDF"]);
+    }
+
+    #[test]
+    fn an_unfinished_apply_leaves_the_applied_fonts_to_apply_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, record, _, work) = patched_game(tmp.path(), &[("resources.assets", "original")]);
+        let plan = plan_of(vec![entry("Body SDF", FONT, false)]);
+        project::write_text(&work.plan, &plan::to_json(&plan).unwrap()).unwrap();
+        let saved = Saved {
+            applied: state::to_choices(&state::list_wanted(&plan, &work.plan)),
+            unfinished: true,
+            ..Saved::default()
+        };
+        state::store_saved(&work, &saved).unwrap();
+        let view = state::open_game_in(&home, &record).unwrap();
+        let statuses: Vec<_> = view.statuses.values().collect();
+        assert_eq!(statuses, [&crate::session::FontStatus::Chosen]);
+        assert!(!crate::session::can_export(&view));
     }
 
     #[test]

@@ -255,12 +255,17 @@ fn write_fs<W: Write + Seek>(
 
         match compression {
             CompressionType::None => {
+                // A block's size is a u32, so data of 4 GiB or more takes several blocks.
+                const MAX_BLOCK: usize = 1 << 30;
+
                 compressed_block_data.extend_from_slice(uncompressed_data);
-                block_infos.push(StorageBlock {
-                    compressed_size: uncompressed_data.len() as u32,
-                    uncompressed_size: uncompressed_data.len() as u32,
-                    flags,
-                });
+                for chunk in uncompressed_data.chunks(MAX_BLOCK) {
+                    block_infos.push(StorageBlock {
+                        compressed_size: chunk.len() as u32,
+                        uncompressed_size: chunk.len() as u32,
+                        flags,
+                    });
+                }
             }
             _ => {
                 const CHUNK_SIZE: usize = 0x20000;

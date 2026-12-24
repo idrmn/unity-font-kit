@@ -190,13 +190,19 @@ fn drop_from_library(ui: Ui, id: &str) {
     }
 }
 
+pub async fn find_games(ui: Ui, folders: Vec<PathBuf>) {
+    let (mut found_games, mut error) = (ui.found_games, ui.error);
+    match tasks::read_aside(move || Ok(session::find_games(&folders))).await {
+        Ok(found) => found_games.set(found),
+        Err(failure) => error.set(Some(format!("{failure:#}"))),
+    }
+}
+
 fn open_find_games(ui: Ui) {
-    let (mut dialog, mut found_games) = (ui.dialog, ui.found_games);
+    let mut dialog = ui.dialog;
     dialog.set(Dialog::Folders);
     let folders = ui.library.read().folders.clone();
-    spawn(async move {
-        found_games.set(blocking::unblock(move || session::find_games(&folders)).await);
-    });
+    spawn(find_games(ui, folders));
 }
 
 pub fn open_game(ui: Ui, id: &str) {
@@ -256,7 +262,7 @@ pub fn add_game(ui: Ui) {
 pub fn add_to_library(ui: Ui, path: PathBuf) {
     let mut error = ui.error;
     spawn(async move {
-        let read = blocking::unblock(move || session::read_game(&path)).await;
+        let read = tasks::read_aside(move || session::read_game(&path)).await;
         if let Err(failure) = read.and_then(|record| store_record(ui, record).map(|_| ())) {
             error.set(Some(format!("{failure:#}")));
         }

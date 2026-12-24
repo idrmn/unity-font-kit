@@ -71,13 +71,20 @@ pub fn check(data: &[u8], charset: &Charset) -> Result<FontCheck> {
     }
     let cmap = best_cmap(&font).map_err(unusable)?;
     let have: HashSet<u32> = cmap.keys().copied().collect();
+    // Translators can write around a mark, so a blank one counts as absent, not as a broken letter.
+    let blank_marks = find_empty(&font, &cmap, &charset.typography);
+    let have_marks = have
+        .iter()
+        .copied()
+        .filter(|code| !blank_marks.chars().any(|mark| u32::from(mark) == *code))
+        .collect();
     Ok(FontCheck {
         family: debug_name(&font, FAMILY_NAME).unwrap_or_else(|| "?".to_string()),
         style: debug_name(&font, STYLE_NAME).unwrap_or_else(|| "?".to_string()),
         glyphs: cmap.len(),
         missing_letters: charsets::find_missing(&have, &charset.letters),
-        missing_typography: charsets::find_missing(&have, &charset.typography),
-        empty: find_empty(&font, &cmap, &charset.all()),
+        missing_typography: charsets::find_missing(&have_marks, &charset.typography),
+        empty: find_empty(&font, &cmap, &charset.letters),
         aliased: find_aliases(&cmap, &charset.lookalikes),
     })
 }

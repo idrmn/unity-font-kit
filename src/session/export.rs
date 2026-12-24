@@ -37,6 +37,9 @@ pub fn export(view: &GameView, target: &Path, progress: Report) -> Result<PathBu
         total: 1,
         step: "Making the zip".to_string(),
     });
+    if state::load_saved(&work)?.unfinished {
+        bail!("The last Apply did not finish. Apply your fonts again and check them in the game");
+    }
     let readme = default_readme(view)?;
     export::export_to(&work, &game.data_dir, &readme, target)
 }

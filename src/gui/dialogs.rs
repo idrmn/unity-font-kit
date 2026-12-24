@@ -246,27 +246,23 @@ pub fn open_picker(ui: Ui, key: FontKey) {
     options.set(None);
     spawn(async move {
         let wanted = current.clone();
-        let (listed, matching) = blocking::unblock(move || {
-            let listed = session::list_options(&game, &letters);
-            let matching = listed
-                .as_ref()
-                .ok()
-                .zip(wanted)
-                .and_then(|(listed, path)| find_same_file(listed, &path));
-            (listed, matching)
+        let read = tasks::read_aside(move || {
+            let listed = session::list_options(&game, &letters)?;
+            let matching = wanted.and_then(|path| find_same_file(&listed, &path));
+            Ok((listed, matching))
         })
         .await;
         // The list may arrive after the user moved on to another font or picked one already.
         if *dialog.peek() != Dialog::Picker(key) {
             return;
         }
+        let (listed, matching) = match read {
+            Ok(read) => read,
+            Err(failure) => return options.set(Some(Err(format!("{failure:#}")))),
+        };
         if let Some(same) = matching.filter(|_| *picked.peek() == start) {
             picked.set(Pick::File(same));
         }
-        let listed = match listed {
-            Ok(listed) => listed,
-            Err(failure) => return options.set(Some(Err(format!("{failure:#}")))),
-        };
         let added: Vec<FontOption> = match &*options.peek() {
             Some(Ok(shown)) => shown
                 .iter()
@@ -511,7 +507,7 @@ fn add_font(ui: Ui) {
             return;
         };
         let path = file.path().to_path_buf();
-        match blocking::unblock(move || session::add_font_file(&path, &letters)).await {
+        match tasks::read_aside(move || session::add_font_file(&path, &letters)).await {
             Ok(added) => {
                 picked.set(Pick::File(added.path.clone()));
                 let mut shown = options.write();
@@ -536,7 +532,7 @@ fn has_changes(ui: Ui, record: &session::GameRecord) -> bool {
 fn remove_body(ui: Ui, record: &session::GameRecord) -> Rect {
     let text = match has_changes(ui, record) {
         true => {
-            "ufk puts the original game files back, then deletes everything it kept for this game."
+            "ufk puts the original game files back, then deletes everything it kept for this game. Files a game update changed stay as they are."
         }
         false => "ufk deletes everything it kept for this game. The game files stay as they are.",
     };
@@ -692,7 +688,7 @@ fn folders_body(ui: Ui) -> Rect {
 }
 
 fn add_folder(ui: Ui) {
-    let (mut library, mut found_games, mut error) = (ui.library, ui.found_games, ui.error);
+    let (mut library, mut error) = (ui.library, ui.error);
     spawn(async move {
         let Some(picked) = rfd::AsyncFileDialog::new()
             .set_title("Add a folder with games")
@@ -711,7 +707,7 @@ fn add_folder(ui: Ui) {
         }
         let folders = next.folders.clone();
         library.set(next);
-        found_games.set(blocking::unblock(move || session::find_games(&folders)).await);
+        sidebar::find_games(ui, folders).await;
     });
 }
 
@@ -797,12 +793,13 @@ fn save_fonts(ui: Ui) {
             ui,
             "Saving font files",
             move |_| session::save_font_files(&game, &keys, &folder),
-            move |written| {
+            move |(written, failed)| {
                 let noun = if written.len() == 1 { "file" } else { "files" };
-                dialog.set(Dialog::Notice(format!(
-                    "Saved {} {noun} to {shown}",
-                    written.len()
-                )));
+                let saved = format!("Saved {} {noun} to {shown}", written.len());
+                dialog.set(Dialog::Notice(match failed.is_empty() {
+                    true => saved,
+                    false => format!("{saved}. Not saved:\n{}", failed.join("\n")),
+                }));
             },
         );
     });

@@ -82,6 +82,8 @@ pub struct Reset {
     pub serialized_file: String,
     pub path_id: i64,
     pub font: String,
+    /// The Font whose replacement asked for this reset; errors carry its name.
+    pub owner: String,
     pub source: PathBuf,
     pub unity_version: String,
 }
@@ -322,9 +324,9 @@ fn run_job(
 ) -> Result<Done> {
     match job {
         Job::Swap(swap) => swap_font(context, swap, changed).map(Done::Swapped),
-        Job::Reset(reset) => {
-            reset_dynamic(context, &index.atlases, reset, options, changed).map(Done::Cleared)
-        }
+        Job::Reset(reset) => reset_dynamic(context, &index.atlases, reset, options, changed)
+            .map(Done::Cleared)
+            .with_context(|| reset.owner.clone()),
         Job::Bake(bake) => inject_font(context, index, bake, options, changed).map(Done::Injected),
     }
 }
@@ -1091,6 +1093,7 @@ mod tests {
             serialized_file: "CAB-1".into(),
             path_id: 7,
             font: "Body SDF".into(),
+            owner: "Body".into(),
             source,
             unity_version: "2020.3.12f1".into(),
         }
