@@ -1,0 +1,82 @@
+# dotnetdll 0.3.1 without its tests and benches. License: GPL-3.0+, see LICENSE.
+# Change for ufk (2026-12-24): array marshalling without an element type is read instead of panicking.
+[package]
+edition = "2024"
+rust-version = "1.85.1"
+name = "dotnetdll"
+version = "0.3.1"
+authors = ["Nick Clifford <nick@nickclifford.me>"]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "A framework for reading and writing .NET metadata files, such as C# library DLLs."
+readme = "README.md"
+keywords = [
+    "c-sharp",
+    "dotnet",
+    "dll",
+    "compiler",
+    "parser",
+]
+categories = [
+    "parser-implementations",
+    "development-tools::ffi",
+]
+license = "GPL-3.0+"
+repository = "https://github.com/nickbclifford/dotnetdll"
+
+[features]
+default = []
+stage-timing = []
+
+[lib]
+name = "dotnetdll"
+path = "src/lib.rs"
+
+[dependencies.bitfield]
+version = "0.20"
+
+[dependencies.bitvec]
+version = "1"
+
+[dependencies.dotnetdll-macros]
+version = "0.2.1"
+
+[dependencies.num-derive]
+version = "0.5"
+
+[dependencies.num-traits]
+version = "0.2"
+
+[dependencies.object]
+version = "0.38"
+features = [
+    "read",
+    "write",
+]
+default-features = false
+
+[dependencies.paste]
+version = "1"
+
+[dependencies.rayon]
+version = "1"
+
+[dependencies.rustc-hash]
+version = "2"
+
+[dependencies.scroll]
+version = "0.13"
+features = ["derive"]
+
+[dependencies.scroll-buffer]
+version = "0.3.2"
+
+[dependencies.thiserror]
+version = "2"
+
+[dependencies.tracing]
+version = "0.1"
